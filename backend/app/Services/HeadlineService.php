@@ -7,13 +7,20 @@ namespace App\Services;
 use App\Enums\Sentiment;
 use App\Models\Headline;
 use App\Models\Theme;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class HeadlineService
 {
-    public function __construct(private readonly string $goServiceUrl) {}
+    /** Daily edition size described in the product: a few headlines, not a feed. */
+    public const DAILY_LIMIT = 7;
+
+    public function __construct(
+        private readonly string $goServiceUrl,
+        private readonly string $goServiceToken = '',
+    ) {}
 
     /**
      * @return array<int, array<string, mixed>>
@@ -21,32 +28,55 @@ class HeadlineService
     public function fetchAndProcessHeadlines(): array
     {
         $cacheKey = 'headlines:daily:'.now()->format('Y-m-d');
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && $cached !== []) {
+            /** @var array<int, array<string, mixed>> $cached */
+            return $cached;
+        }
 
-        return Cache::remember($cacheKey, now()->addDay(), function (): array {
-            try {
-                $response = Http::timeout(10)->get("{$this->goServiceUrl}/api/v1/headlines/raw");
+        $emptyKey = $cacheKey.':empty';
+        if (Cache::has($emptyKey)) {
+            return $this->getCachedOrEmpty();
+        }
 
-                if (! $response->successful()) {
-                    Log::error('Failed to fetch headlines from Go service', [
-                        'status' => $response->status(),
-                        'body' => $response->body(),
-                    ]);
+        try {
+            $response = Http::timeout(35)
+                ->withHeaders(['X-Internal-Token' => $this->goServiceToken])
+                ->get("{$this->goServiceUrl}/api/v1/headlines/raw");
 
-                    return $this->getCachedOrEmpty();
-                }
-
-                /** @var array<string, mixed> $data */
-                $data = $response->json();
-                /** @var array<int, array<string, mixed>> $rawHeadlines */
-                $rawHeadlines = $data['headlines'] ?? (is_array($data) ? $data : []);
-
-                return $this->processHeadlines($rawHeadlines);
-            } catch (\Exception $e) {
-                Log::error('Error fetching headlines', ['error' => $e->getMessage()]);
+            if (! $response->successful()) {
+                Log::error('Failed to fetch headlines from Go service', [
+                    'status' => $response->status(),
+                ]);
 
                 return $this->getCachedOrEmpty();
             }
-        });
+
+            /** @var array<string, mixed> $data */
+            $data = $response->json() ?? [];
+            $rawHeadlines = $data['headlines'] ?? [];
+            if (! is_array($rawHeadlines)) {
+                Log::error('Go service returned an unexpected headlines payload');
+
+                return $this->getCachedOrEmpty();
+            }
+
+            /** @var array<int, array<string, mixed>> $rawHeadlines */
+            $processed = $this->processHeadlines($rawHeadlines);
+            if ($processed === []) {
+                Cache::put($emptyKey, true, now()->addMinutes(15));
+
+                return $this->getCachedOrEmpty();
+            }
+
+            Cache::put($cacheKey, $processed, now()->endOfDay());
+
+            return $processed;
+        } catch (\Throwable $e) {
+            Log::error('Error fetching headlines', ['error' => $e->getMessage()]);
+
+            return $this->getCachedOrEmpty();
+        }
     }
 
     /**
@@ -58,13 +88,19 @@ class HeadlineService
         $processed = [];
 
         foreach ($rawHeadlines as $raw) {
+            if (! is_array($raw)) {
+                continue;
+            }
             /** @var array<string, mixed> $raw */
-            $hash = isset($raw['hash']) && is_string($raw['hash']) ? $raw['hash'] : '';
-            $title = isset($raw['title']) && is_string($raw['title']) ? $raw['title'] : '';
+            $hash = isset($raw['hash']) && is_string($raw['hash']) ? trim($raw['hash']) : '';
+            $title = isset($raw['title']) && is_string($raw['title']) ? trim($raw['title']) : '';
             $source = isset($raw['source']) && is_string($raw['source']) ? $raw['source'] : '';
-            $url = isset($raw['url']) && is_string($raw['url']) ? $raw['url'] : '';
+            $url = isset($raw['url']) && is_string($raw['url']) ? trim($raw['url']) : '';
+            if ($hash === '' || $title === '' || $url === '' || ! $this->isPublicHttpUrl($url)) {
+                continue;
+            }
             $description = isset($raw['description']) && is_string($raw['description']) ? $raw['description'] : null;
-            $publishedAt = $raw['publishedAt'] ?? now();
+            $publishedAt = $this->publishedAt($raw['publishedAt'] ?? null);
             $sentimentRaw = isset($raw['sentiment']) && is_string($raw['sentiment']) ? $raw['sentiment'] : 'neutral';
             $sentimentScore = isset($raw['sentimentScore']) && is_numeric($raw['sentimentScore'])
                 ? (float) $raw['sentimentScore']
@@ -94,10 +130,38 @@ class HeadlineService
                 $headline->update(['reflection' => $this->generateReflection($headline)]);
             }
 
+            $headline->load('theme');
             $processed[] = $this->formatHeadline($headline);
+            if (count($processed) >= self::DAILY_LIMIT) {
+                break;
+            }
         }
 
         return $processed;
+    }
+
+    private function publishedAt(mixed $value): Carbon
+    {
+        if (! is_string($value) || trim($value) === '') {
+            return now();
+        }
+
+        try {
+            return Carbon::parse($value);
+        } catch (\Throwable) {
+            return now();
+        }
+    }
+
+    private function isPublicHttpUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (! is_array($parts)) {
+            return false;
+        }
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+
+        return in_array($scheme, ['http', 'https'], true) && isset($parts['host']) && $parts['host'] !== '';
     }
 
     /**
@@ -201,9 +265,8 @@ class HeadlineService
     {
         $yesterdayKey = 'headlines:daily:'.now()->subDay()->format('Y-m-d');
 
-        /** @var array<int, array<string, mixed>> $cached */
         $cached = Cache::get($yesterdayKey, []);
 
-        return $cached;
+        return is_array($cached) ? $cached : [];
     }
 }

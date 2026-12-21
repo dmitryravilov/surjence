@@ -23,8 +23,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run go vet inside container
-        run: docker run --rm -v ${{ github.workspace }}/go-service:/app -w /app golang:1.22-alpine go vet ./...
+      - name: Run go vet and tests inside container
+        run: docker run --rm -v ${{ github.workspace }}/go-service:/app -w /app golang:1.24-alpine sh -c "go vet ./... && go test ./..."
 
       - name: Run golangci-lint inside container
         run: docker run --rm -v ${{ github.workspace }}/go-service:/app -w /app golangci/golangci-lint:v1.61 golangci-lint run --timeout=5m
@@ -60,3 +60,33 @@ jobs:
 
       - name: Validate docker-compose.yml
         run: docker compose -f docker-compose.yml config
+
+  backend:
+    name: Laravel Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, xml, sqlite3, pdo_sqlite
+          coverage: none
+
+      - name: Install Composer dependencies
+        working-directory: ./backend
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Prepare Laravel
+        working-directory: ./backend
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Run PHPUnit
+        working-directory: ./backend
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+        run: php artisan test

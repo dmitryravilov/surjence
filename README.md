@@ -27,12 +27,20 @@ Surjence should feel like reading the news with a cup of coffee, not consuming a
 ### Tech Stack
 
 - **Backend**: Laravel 12 (PHP 8.2+)
-- **Microservice**: Go 1.22 (Gin framework)
+- **Microservice**: Go 1.24 (Gin framework)
 - **Frontend**: Vue.js 3 + Tailwind CSS
 - **Database**: PostgreSQL
 - **Cache**: Redis (optional, graceful fallback)
 - **DevOps**: Docker + Docker Compose
 - **CI/CD**: GitHub Actions (PHPStan, Laravel Pint, Go vet/lint)
+
+### Decisions
+
+Surjence is a local reading ritual, not a news platform. One person opens it, reads a short edition, and stops.
+
+The Go service exists so the paid NewsData call can fail on its own. Laravel asks it for raw articles, keeps at most seven public links, and stores that set as today's edition. A failed fetch is not cached. Yesterday's edition remains available, and upstream error bodies stay out of the API response. Redis holds the edition. Postgres holds themes and reflections, which are the part Surjence adds.
+
+Postgres, Redis, and the Go service stay on the Compose network. Laravel and the frontend bind to localhost.
 
 ### Services
 
@@ -43,7 +51,7 @@ Surjence should feel like reading the news with a cup of coffee, not consuming a
    - Deduplicates headlines using hash comparison
    - Rule-based sentiment analysis
    - Keyword extraction (TF-IDF-like frequency)
-   - Endpoint: `GET /api/v1/headlines/raw`
+   - Endpoint: `GET /api/v1/headlines/raw` (internal token required)
 
 2. **Laravel Backend** (`backend/`)
    - Consumes Go service output
@@ -101,7 +109,6 @@ Surjence should feel like reading the news with a cup of coffee, not consuming a
 5. **Access the application**
    - Frontend: http://localhost:3000
    - Laravel API: http://localhost:8000
-   - Go Service: http://localhost:8080
 
 ## Environment Variables
 
@@ -110,7 +117,7 @@ Surjence requires **two `.env` files**:
 1. **Root `.env**  
    Located in the project root.  
    Used by Docker Compose to inject variables into all services.  
-   Must include `NEWSDATA_API_KEY` for the Go microservice.
+   Must include `NEWSDATA_API_KEY` for the Go microservice and `GO_SERVICE_TOKEN` shared with Laravel.
 2. **backend/.env **
    Located in the `backend/` directory.  
    Required for Laravel itself.  

@@ -2,8 +2,8 @@
 
 setup: .env
 	@echo "🚀 Setting up Surjence..."
-	@if ! grep -q "NEWS_API_KEY=.*[^=]" .env 2>/dev/null || grep -q "NEWS_API_KEY=your_newsapi_key_here" .env; then \
-		echo "⚠️  Please set NEWS_API_KEY in .env file (get one from https://newsapi.org)"; \
+	@if ! grep -q "NEWSDATA_API_KEY=.*[^=]" .env 2>/dev/null || grep -q "NEWSDATA_API_KEY=your_api_key_here" .env; then \
+		echo "⚠️  Please set NEWSDATA_API_KEY in .env file (get one from https://newsdata.io/register)"; \
 	fi
 	@echo "📦 Building Docker images..."
 	docker-compose build

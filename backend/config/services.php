@@ -33,6 +33,7 @@ return [
 
     'go_service' => [
         'url' => env('GO_SERVICE_URL', 'http://go-service:8080'),
+        'token' => env('GO_SERVICE_TOKEN'),
     ],
 
 ];

@@ -20,7 +20,7 @@ class HeadlineApiTest extends TestCase
             ->assertJsonStructure([
                 'data',
                 'count',
-                'meta' => ['fetched_at'],
+                'meta' => ['daily_limit', 'fetched_at'],
             ]);
     }
 

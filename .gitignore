@@ -3,6 +3,7 @@
 .env.production
 node_modules/
 vendor/
+frontend/dist/
 storage/logs/*
 storage/framework/cache/*
 storage/framework/sessions/*

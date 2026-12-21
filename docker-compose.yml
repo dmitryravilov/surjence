@@ -6,8 +6,6 @@ services:
       POSTGRES_DB: ${DB_DATABASE:-surjence}
       POSTGRES_USER: ${DB_USERNAME:-surjence}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-surjence}
-    ports:
-      - "${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -21,8 +19,6 @@ services:
   redis:
     image: redis:7-alpine
     container_name: surjence_redis
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -41,9 +37,10 @@ services:
     container_name: surjence_go_service
     environment:
       NEWSDATA_API_KEY: ${NEWSDATA_API_KEY}
+      GO_SERVICE_TOKEN: ${GO_SERVICE_TOKEN:?Set GO_SERVICE_TOKEN in .env}
       PORT: 8080
-    ports:
-      - "${GO_SERVICE_PORT:-8080}:8080"
+    expose:
+      - "8080"
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/health"]
       interval: 30s
@@ -63,16 +60,17 @@ services:
       DB_PORT: 5432
       DB_DATABASE: ${DB_DATABASE:-surjence}
       DB_USERNAME: ${DB_USERNAME:-surjence}
-      DB_PASSWORD: ${DB_PASSWORD:-secret}
+      DB_PASSWORD: ${DB_PASSWORD:-surjence}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       GO_SERVICE_URL: http://go-service:8080
+      GO_SERVICE_TOKEN: ${GO_SERVICE_TOKEN:?Set GO_SERVICE_TOKEN in .env}
       NEWSDATA_API_KEY: ${NEWSDATA_API_KEY}
       APP_ENV: ${APP_ENV:-local}
       APP_DEBUG: ${APP_DEBUG:-true}
       APP_KEY: ${APP_KEY}
     ports:
-      - "${LARAVEL_PORT:-8000}:8000"
+      - "127.0.0.1:${LARAVEL_PORT:-8000}:8000"
     volumes:
       - ./backend:/var/www/html
       - laravel_vendor:/var/www/html/vendor
@@ -100,7 +98,7 @@ services:
     environment:
       VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules

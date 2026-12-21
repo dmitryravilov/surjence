@@ -22,6 +22,7 @@ class HeadlineController extends Controller
             'data' => $headlines,
             'count' => count($headlines),
             'meta' => [
+                'daily_limit' => HeadlineService::DAILY_LIMIT,
                 'fetched_at' => now()->toIso8601String(),
             ],
         ]);

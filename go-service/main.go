@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -64,6 +65,7 @@ type HeadlinesResponse struct {
 
 var (
 	newsDataAPIKey string
+	internalToken  string
 	newsDataBase   = "https://newsdata.io/api/1"
 	logger         *slog.Logger
 )
@@ -71,11 +73,7 @@ var (
 func init() {
 	_ = godotenv.Load()
 	newsDataAPIKey = os.Getenv("NEWSDATA_API_KEY")
-	if newsDataAPIKey == "" {
-		slog.Error("NEWSDATA_API_KEY environment variable is required")
-		os.Exit(1)
-	}
-
+	internalToken = os.Getenv("GO_SERVICE_TOKEN")
 	logger = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
@@ -86,22 +84,48 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.Default()
 
-	r.HEAD("/health", func(c *gin.Context) {
+	health := func(c *gin.Context) {
 		c.Status(http.StatusOK)
-	})
+	}
+	r.GET("/health", health)
+	r.HEAD("/health", health)
 
-	r.GET("/api/v1/headlines/raw", getHeadlines)
+	r.GET("/api/v1/headlines/raw", requireInternalToken, getHeadlines)
 
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
 
+	server := &http.Server{
+		Addr:              ":" + port,
+		Handler:           r,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      40 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
 	slog.Info("Go service starting", "port", port)
-	if err := r.Run(":" + port); err != nil {
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		slog.Error("Failed to start server", "error", err)
 		os.Exit(1)
 	}
+}
+
+func requireInternalToken(c *gin.Context) {
+	if internalToken == "" {
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+			"error": "Headlines are temporarily unavailable",
+		})
+		return
+	}
+	provided := c.GetHeader("X-Internal-Token")
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(internalToken)) != 1 {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	c.Next()
 }
 
 func getHeadlines(c *gin.Context) {
@@ -112,7 +136,7 @@ func getHeadlines(c *gin.Context) {
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to fetch headlines", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": err.Error(),
+			"error": "Headlines are temporarily unavailable",
 		})
 		return
 	}
@@ -140,10 +164,19 @@ func fetchAndProcessHeadlines(ctx context.Context) ([]ProcessedHeadline, error) 
 		default:
 		}
 
-		hash := generateHash(article.Title, article.Link)
+		title := strings.TrimSpace(article.Title)
+		link := strings.TrimSpace(article.Link)
+		if title == "" || link == "" || !isPublicHTTPURL(link) {
+			continue
+		}
+		if len(processed) >= 7 {
+			break
+		}
 
-		sentiment, score := analyzeSentiment(article.Title, article.Description)
-		keywords := extractKeywords(article.Title, article.Description)
+		hash := generateHash(title, link)
+
+		sentiment, score := analyzeSentiment(title, article.Description)
+		keywords := extractKeywords(title, article.Description)
 
 		// Use source_name if available, otherwise use source_id
 		sourceName := article.SourceName
@@ -156,9 +189,9 @@ func fetchAndProcessHeadlines(ctx context.Context) ([]ProcessedHeadline, error) 
 
 		processed = append(processed, ProcessedHeadline{
 			Hash:           hash,
-			Title:          article.Title,
+			Title:          title,
 			Source:         sourceName,
-			URL:            article.Link,
+			URL:            link,
 			Description:    article.Description,
 			PublishedAt:    article.PubDate,
 			Sentiment:      sentiment,
@@ -172,6 +205,10 @@ func fetchAndProcessHeadlines(ctx context.Context) ([]ProcessedHeadline, error) 
 }
 
 func fetchFromNewsData(ctx context.Context) ([]Article, error) {
+	if newsDataAPIKey == "" {
+		return nil, fmt.Errorf("NEWSDATA_API_KEY is not set")
+	}
+
 	// Require mindfulness-related keywords to appear in the title
 	query := "(mindfulness OR meditation OR wellness OR \"inner peace\" OR \"self-confidence\")"
 
@@ -202,12 +239,14 @@ func fetchFromNewsData(ctx context.Context) ([]Article, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("NewsData.io returned status %d: %s", resp.StatusCode, string(body))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		slog.Error("NewsData.io request failed", "status", resp.StatusCode, "body", string(body))
+		return nil, fmt.Errorf("NewsData.io returned status %d", resp.StatusCode)
 	}
 
 	var apiResponse NewsDataResponse
-	if err := json.NewDecoder(resp.Body).Decode(&apiResponse); err != nil {
+	limited := io.LimitReader(resp.Body, 2<<20)
+	if err := json.NewDecoder(limited).Decode(&apiResponse); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
@@ -227,6 +266,15 @@ func generateHash(title, url string) string {
 	data := fmt.Sprintf("%s|%s", title, url)
 	hash := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(hash[:])
+}
+
+func isPublicHTTPURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	return scheme == "http" || scheme == "https"
 }
 
 func analyzeSentiment(title, description string) (string, float64) {
