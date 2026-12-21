@@ -7,11 +7,6 @@ RUN go mod download
 
 COPY . .
 
-# Install curl and golangci-lint
-RUN apk add --no-cache curl git bash \
-    && curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh \
-       | sh -s -- -b /usr/local/bin
-
 # Build your Go binary
 RUN CGO_ENABLED=0 GOOS=linux go build -o main .
 

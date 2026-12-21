@@ -27,7 +27,7 @@ jobs:
         run: docker run --rm -v ${{ github.workspace }}/go-service:/app -w /app golang:1.24-alpine sh -c "go vet ./... && go test ./..."
 
       - name: Run golangci-lint inside container
-        run: docker run --rm -v ${{ github.workspace }}/go-service:/app -w /app golangci/golangci-lint:v1.61 golangci-lint run --timeout=5m
+        run: docker run --rm -v ${{ github.workspace }}/go-service:/app -w /app golangci/golangci-lint:v2.16.0 golangci-lint run --timeout=5m
 
   frontend:
     name: Frontend (Build Check)
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Validate docker-compose.yml
-        run: docker compose -f docker-compose.yml config
+        run: docker compose --env-file .env.example -f docker-compose.yml config
 
   backend:
     name: Laravel Tests

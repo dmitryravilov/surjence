@@ -71,13 +71,17 @@ var (
 )
 
 func init() {
-	_ = godotenv.Load()
-	newsDataAPIKey = os.Getenv("NEWSDATA_API_KEY")
-	internalToken = os.Getenv("GO_SERVICE_TOKEN")
 	logger = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
 	slog.SetDefault(logger)
+
+	if err := godotenv.Load(); err != nil {
+		slog.Debug("optional .env file not loaded", "error", err)
+	}
+
+	newsDataAPIKey = os.Getenv("NEWSDATA_API_KEY")
+	internalToken = os.Getenv("GO_SERVICE_TOKEN")
 }
 
 func main() {
@@ -236,10 +240,18 @@ func fetchFromNewsData(ctx context.Context) ([]Article, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch from NewsData.io: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			slog.Error("failed to close NewsData.io response body", "error", closeErr)
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if readErr != nil {
+			slog.Error("NewsData.io request failed", "status", resp.StatusCode, "error", readErr)
+			return nil, fmt.Errorf("NewsData.io returned status %d", resp.StatusCode)
+		}
 		slog.Error("NewsData.io request failed", "status", resp.StatusCode, "body", string(body))
 		return nil, fmt.Errorf("NewsData.io returned status %d", resp.StatusCode)
 	}
